@@ -11,8 +11,22 @@ export default {
         });
       }
       try {
-        const upstream = await fetch(target, { cf: { cacheTtl: 0 } });
+        const upstream = await fetch(target, {
+          cf: { cacheTtl: 0 },
+          headers: {
+            "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36",
+            "accept": "application/json,*/*"
+          }
+        });
         const body = await upstream.text();
+        if (!upstream.ok) {
+          return new Response(JSON.stringify({
+            error: "upstream_not_ok",
+            status: upstream.status,
+            statusText: upstream.statusText,
+            bodyPreview: body.slice(0, 300)
+          }), { status: 502, headers: { "content-type": "application/json" } });
+        }
         return new Response(body, {
           status: upstream.status,
           headers: {
