@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>فحص الكارنيه</title>
+<style>
+  :root{
+    --bg:#0E141C; --panel:#162030; --panel2:#1C2838; --line:#2A3A4E;
+    --text:#ECF1F6; --muted:#8CA0B8;
+    --accent:#FF7A4D; --accent-dim:#5C3A2C;
+    --ok:#2FBF71; --warn:#F2B705; --danger:#E5484D;
+    color-scheme: dark;
+  }
+  *{box-sizing:border-box;}
+  html,body{height:100%;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:"Segoe UI","Tahoma","Noto Naskh Arabic",sans-serif;
+    padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+    min-height:100%;
+  }
+  header{
+    position:sticky; top:0; z-index:5; padding:14px 18px; padding-top:calc(14px + env(safe-area-inset-top,0px));
+    background:var(--panel); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  header h1{font-size:17px; margin:0; font-weight:700; letter-spacing:.2px;}
+  header h1 span{color:var(--accent);}
+  .gear{background:none;border:1px solid var(--line);color:var(--muted);border-radius:10px;padding:8px 10px;font-size:16px;}
+  main{max-width:520px;margin:0 auto;padding:18px;}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px;margin-bottom:16px;}
+  .typebar{display:flex;gap:10px;}
+  .typebtn{flex:1;padding:16px 10px;border-radius:14px;border:1.5px solid var(--line);background:var(--panel2);color:var(--text);font-size:15px;font-weight:600;}
+  .typebtn.active{border-color:var(--accent);background:var(--accent-dim);}
+  .hint{color:var(--muted);font-size:13px;margin-top:10px;line-height:1.7;}
+  .primary{width:100%;padding:16px;border:none;border-radius:14px;background:var(--accent);color:#1a0f0a;font-size:16px;font-weight:700;margin-top:14px;}
+  .primary:disabled{opacity:.5;}
+  .ghost{width:100%;padding:13px;border:1.5px solid var(--line);border-radius:14px;background:transparent;color:var(--text);font-size:14px;margin-top:10px;}
+
+  #scanner{display:none;}
+  .viewport{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:3/4;}
+  video{width:100%;height:100%;object-fit:cover;}
+  .guide{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;}
+  .guide-box{width:84%;aspect-ratio:1.586/1;border:3px solid rgba(255,122,77,.9);border-radius:14px;position:relative;box-shadow:0 0 0 2000px rgba(0,0,0,.45);}
+  .guide-box::before{content:"حاذِ البطاقة داخل الإطار";position:absolute;top:-30px;right:0;left:0;text-align:center;font-size:13px;color:#fff;}
+  .namebands{position:absolute;inset:0;}
+  .nameband{position:absolute;border:2px dashed rgba(47,191,113,.85);border-radius:6px;}
+  canvas{display:none;}
+
+  #result{display:none;}
+  .statusbox{border-radius:16px;padding:22px 18px;text-align:center;margin-bottom:14px;}
+  .statusbox.block{background:rgba(229,72,77,.15);border:1.5px solid var(--danger);}
+  .statusbox.review{background:rgba(242,183,5,.15);border:1.5px solid var(--warn);}
+  .statusbox.clear{background:rgba(47,191,113,.15);border:1.5px solid var(--ok);}
+  .statusword{font-size:22px;font-weight:800;}
+  .block .statusword{color:var(--danger);}
+  .review .statusword{color:var(--warn);}
+  .clear .statusword{color:var(--ok);}
+  .readname{font-size:19px;font-weight:700;margin-top:8px;}
+  .matchrow{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);border-top:1px solid var(--line);margin-top:12px;padding-top:12px;}
+  .matchrow b{color:var(--text);font-weight:600;}
+
+  dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:18px;width:min(92vw,460px);}
+  dialog label{display:block;font-size:13px;color:var(--muted);margin-top:12px;margin-bottom:6px;}
+  dialog input[type=text],dialog input[type=url],dialog input[type=number]{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text);font-size:14px;}
+  .row2{display:flex;gap:10px;}
+  .row2>*{flex:1;}
+  .syncline{font-size:12px;color:var(--muted);margin-top:10px;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>فحص <span>الكارنيه</span></h1>
+  <button class="gear" id="btnSettings">⚙</button>
+</header>
+
+<main>
+
+  <section id="setup" class="card">
+    <div class="hint" style="margin-top:0">اختَر نوع البطاقة قبل التصوير:</div>
+    <div class="typebar">
+      <button class="typebtn active" data-type="madaniya">البطاقة المدنية</button>
+      <button class="typebtn" data-type="karnet">كارنيه إلكتروني</button>
+    </div>
+    <div class="hint" id="typeHint">البطاقة الورقية: الاسم الأول في سطر، وباقي الاسم في السطر اللي تحته.</div>
+    <button class="primary" id="btnStart">فتح الكاميرا والمسح</button>
+    <div class="syncline" id="syncLine">—</div>
+  </section>
+
+  <section id="scanner" class="card">
+    <div class="viewport">
+      <video id="video" playsinline autoplay muted></video>
+      <div class="guide">
+        <div class="guide-box" id="guideBox">
+          <div class="namebands" id="nameBands"></div>
+        </div>
+      </div>
+    </div>
+    <button class="primary" id="btnCapture">التقاط وقراءة الاسم</button>
+    <button class="ghost" id="btnCancel">رجوع</button>
+  </section>
+
+  <canvas id="workCanvas"></canvas>
+
+  <section id="result" class="card">
+    <div class="statusbox" id="statusBox">
+      <div class="statusword" id="statusWord">—</div>
+      <div class="readname" id="readName">—</div>
+      <div class="matchrow" id="matchRow" style="display:none">
+        <span>أقرب تطابق في القائمة</span><b id="matchName">—</b>
+      </div>
+      <div class="matchrow" id="reasonRow" style="display:none">
+        <span>السبب / القسم</span><b id="matchReason">—</b>
+      </div>
+    </div>
+    <button class="primary" id="btnAgain">مسح شخص تاني</button>
+  </section>
+
+</main>
+
+<dialog id="settingsDialog">
+  <h3 style="margin:0 0 4px">إعدادات</h3>
+  <label>رابط بيانات القائمة (JSON مباشر من الموقع)</label>
+  <input type="url" id="dataUrl" placeholder="https://.../list.json">
+  <div class="hint" style="margin-top:4px">لازم يكون رابط JSON مباشر (مش رابط الصفحة نفسها) ومسموح بقراءته من موقع تاني (CORS). لو مش عارف تجيبه، دوس F12 على الكمبيوتر → Network → رفرش → دور على طلب شكله JSON.</div>
+
+  <label>ضبط منطقة الاسم — كارنيه إلكتروني (نسبة % من الإطار)</label>
+  <div class="row2">
+    <div><span class="hint" style="margin:0">من أعلى</span><input type="number" id="kTop" value="18"></div>
+    <div><span class="hint" style="margin:0">لحد</span><input type="number" id="kBottom" value="34"></div>
+  </div>
+  <div class="row2">
+    <div><span class="hint" style="margin:0">من اليمين</span><input type="number" id="kRight" value="8"></div>
+    <div><span class="hint" style="margin:0">لحد</span><input type="number" id="kLeft" value="85"></div>
+  </div>
+  <div class="hint">ده إعداد مرة واحدة بس لما تظبطوا شكل الكارنيه بتاع شركتكم — مش هتحتاجوا تلمسوه تاني بعد كده.</div>
+
+  <div class="row2" style="margin-top:16px">
+    <button class="ghost" id="btnCloseSettings">إغلاق</button>
+    <button class="primary" id="btnSyncNow">تحديث القائمة الآن</button>
+  </div>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.0.5/dist/tesseract.min.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  // ---------- state ----------
+  let cardType = "madaniya";
+  let stream = null;
+  let listCache = [];          // [{raw, norm}]
+  let worker = null;
+
+  const el = (id)=>document.getElementById(id);
+  const video = el("video"), workCanvas = el("workCanvas");
+
+  // ---------- settings persistence ----------
+  const DEFAULT_DATA_URL = "https://security-list-lookup-2026.mmoawad995.chatgpt.site/api/data";
+  function loadSettings(){
+    const s = JSON.parse(localStorage.getItem("idcheck_settings")||"{}");
+    el("dataUrl").value = s.dataUrl || DEFAULT_DATA_URL;
+    el("kTop").value = s.kTop ?? 18;
+    el("kBottom").value = s.kBottom ?? 34;
+    el("kRight").value = s.kRight ?? 8;
+    el("kLeft").value = s.kLeft ?? 85;
+    const sync = JSON.parse(localStorage.getItem("idcheck_list")||"null");
+    if(sync){
+      listCache = sync.items;
+      el("syncLine").textContent = "آخر تحديث للقائمة: " + new Date(sync.ts).toLocaleString("ar-EG");
+    } else {
+      el("syncLine").textContent = "القائمة لسه متجابتش — افتح الإعدادات وحدّثها أول مرة وانت أونلاين.";
+    }
+  }
+  function saveSettings(){
+    localStorage.setItem("idcheck_settings", JSON.stringify({
+      dataUrl: el("dataUrl").value.trim(),
+      kTop:+el("kTop").value, kBottom:+el("kBottom").value,
+      kRight:+el("kRight").value, kLeft:+el("kLeft").value
+    }));
+  }
+
+  // ---------- settings dialog ----------
+  el("btnSettings").onclick = ()=> el("settingsDialog").showModal();
+  el("btnCloseSettings").onclick = ()=>{ saveSettings(); el("settingsDialog").close(); drawNameBands(); };
+  el("btnSyncNow").onclick = async ()=>{
+    saveSettings();
+    el("btnSyncNow").textContent = "جارٍ التحديث…";
+    try{
+      await syncList();
+      el("syncLine").textContent = "تم التحديث: " + new Date().toLocaleString("ar-EG");
+      el("btnSyncNow").textContent = "تحديث القائمة الآن";
+    }catch(e){
+      el("btnSyncNow").textContent = "فشل التحديث (هيتصفّح من آخر نسخة محفوظة)";
+      setTimeout(()=> el("btnSyncNow").textContent = "تحديث القائمة الآن", 2500);
+    }
+  };
+
+  async function syncList(){
+    const url = el("dataUrl").value.trim();
+    if(!url) throw new Error("no url set");
+    const res = await fetch(url, {mode:"cors", cache:"no-store"});
+    if(!res.ok) throw new Error("bad status");
+    const data = await res.json();
+    const arr = Array.isArray(data) ? data : (data.records || data.items || data.list || data.rows || []);
+    const items = arr.map(row=>{
+      const name = typeof row === "string" ? row : (row.name || row.Name || "");
+      const dept = typeof row === "object" ? (row.dept || "") : "";
+      const remarks = typeof row === "object" ? (row.remarks || "") : "";
+      return { raw: name, norm: normalizeArabic(name), dept, remarks };
+    }).filter(x=>x.norm);
+    listCache = items;
+    localStorage.setItem("idcheck_list", JSON.stringify({ts:Date.now(), items}));
+  }
+
+  // ---------- card type selection ----------
+  document.querySelectorAll(".typebtn").forEach(btn=>{
+    btn.onclick = ()=>{
+      document.querySelectorAll(".typebtn").forEach(b=>b.classList.remove("active"));
+      btn.classList.add("active");
+      cardType = btn.dataset.type;
+      el("typeHint").textContent = cardType==="madaniya"
+        ? "البطاقة الورقية: الاسم الأول في سطر، وباقي الاسم في السطر اللي تحته."
+        : "الكارنيه الإلكتروني: الاسم كله مكتوب في سطر واحد جنب بعضه.";
+      drawNameBands();
+    };
+  });
+
+  // ---------- guide bands preview ----------
+  function drawNameBands(){
+    const host = el("nameBands");
+    host.innerHTML = "";
+    const regions = getRegions();
+    regions.forEach(r=>{
+      const d = document.createElement("div");
+      d.className = "nameband";
+      d.style.top = r.top+"%"; d.style.left = r.left+"%";
+      d.style.width = (r.right-r.left)+"%"; d.style.height = (r.bottom-r.top)+"%";
+      host.appendChild(d);
+    });
+  }
+  function getRegions(){
+    if(cardType === "karnet"){
+      const s = JSON.parse(localStorage.getItem("idcheck_settings")||"{}");
+      return [{top:s.kTop??18, bottom:s.kBottom??34, left:100-(s.kLeft??85), right:100-(s.kRight??8)}];
+    }
+    // مدنية: منطقتان ثابتتان (الإسم الأول، باقي الاسم) داخل عمود الحقول يمين الكارت
+    return [
+      {top:16, bottom:27, left:8, right:62},
+      {top:27, bottom:38, left:8, right:62}
+    ];
+  }
+
+  // ---------- camera ----------
+  el("btnStart").onclick = async ()=>{
+    try{
+      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}, height:{ideal:1280}}});
+      video.srcObject = stream;
+      el("setup").style.display = "none";
+      el("scanner").style.display = "block";
+      el("result").style.display = "none";
+      drawNameBands();
+    }catch(e){
+      alert("مش قادر أفتح الكاميرا. تأكد من السماح بإذن الكاميرا للموقع.");
+    }
+  };
+  el("btnCancel").onclick = stopAndReset;
+  function stopAndReset(){
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    el("scanner").style.display="none";
+    el("setup").style.display="block";
+    el("result").style.display="none";
+  }
+  el("btnAgain").onclick = ()=>{
+    el("result").style.display="none";
+    el("setup").style.display="block";
+  };
+
+  // ---------- capture + crop ----------
+  function cropRegionToCanvas(videoEl, guideRectPx, regionPct){
+    const c = document.createElement("canvas");
+    const w = guideRectPx.width * (regionPct.right-regionPct.left)/100;
+    const h = guideRectPx.height * (regionPct.bottom-regionPct.top)/100;
+    c.width = Math.max(40, Math.round(w));
+    c.height = Math.max(20, Math.round(h));
+    const ctx = c.getContext("2d");
+    const sx = guideRectPx.x + guideRectPx.width*regionPct.left/100;
+    const sy = guideRectPx.y + guideRectPx.height*regionPct.top/100;
+    const sw = guideRectPx.width*(regionPct.right-regionPct.left)/100;
+    const sh = guideRectPx.height*(regionPct.bottom-regionPct.top)/100;
+    ctx.drawImage(videoEl, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    return c;
+  }
+
+  function getGuideRectInVideoPx(){
+    const videoRect = video.getBoundingClientRect();
+    const boxEl = el("guideBox").getBoundingClientRect();
+    const scaleX = video.videoWidth / videoRect.width;
+    const scaleY = video.videoHeight / videoRect.height;
+    return {
+      x:(boxEl.left-videoRect.left)*scaleX,
+      y:(boxEl.top-videoRect.top)*scaleY,
+      width:boxEl.width*scaleX,
+      height:boxEl.height*scaleY
+    };
+  }
+
+  // flat-field (shadow) correction: divide by a heavily blurred version of itself
+  function correctShadowAndBinarize(canvas){
+    const w=canvas.width, h=canvas.height;
+    const ctx = canvas.getContext("2d");
+    const img = ctx.getImageData(0,0,w,h);
+    const gray = new Float32Array(w*h);
+    for(let i=0;i<w*h;i++){
+      const r=img.data[i*4], g=img.data[i*4+1], b=img.data[i*4+2];
+      gray[i] = 0.299*r+0.587*g+0.114*b;
+    }
+    // cheap blur: downscale to small canvas then upscale (approximates large-radius box blur = local background)
+    const small = document.createElement("canvas");
+    small.width = Math.max(4, Math.round(w/12));
+    small.height = Math.max(4, Math.round(h/12));
+    const sctx = small.getContext("2d");
+    sctx.drawImage(canvas, 0,0,small.width,small.height);
+    const big = document.createElement("canvas");
+    big.width=w; big.height=h;
+    const bctx = big.getContext("2d");
+    bctx.imageSmoothingEnabled = true;
+    bctx.drawImage(small,0,0,w,h);
+    const bgData = bctx.getImageData(0,0,w,h);
+
+    const out = ctx.createImageData(w,h);
+    for(let i=0;i<w*h;i++){
+      const bgR=bgData.data[i*4], bgG=bgData.data[i*4+1], bgB=bgData.data[i*4+2];
+      const bg = (0.299*bgR+0.587*bgG+0.114*bgB) || 1;
+      let v = (gray[i] / bg) * 170; // normalize illumination
+      v = Math.max(0, Math.min(255, v));
+      // mild binarization boost for OCR speed/accuracy, keep some greys to avoid losing thin strokes
+      v = v < 150 ? v*0.55 : 255;
+      out.data[i*4]=v; out.data[i*4+1]=v; out.data[i*4+2]=v; out.data[i*4+3]=255;
+    }
+    ctx.putImageData(out,0,0);
+    return canvas;
+  }
+
+  async function ensureWorker(){
+    if(worker) return worker;
+    worker = await Tesseract.createWorker("ara");
+    await worker.setParameters({ tessedit_pageseg_mode: "6" }); // uniform block, allows multi-line
+    return worker;
+  }
+
+  function normalizeArabic(s){
+    return (s||"")
+      .replace(/[\u064B-\u0652\u0670\u0640]/g,"")     // diacritics + tatweel
+      .replace(/[إأآا]/g,"ا")
+      .replace(/ى/g,"ي")
+      .replace(/ة/g,"ه")
+      .replace(/[^\u0621-\u064Aa-zA-Z\s]/g," ")
+      .replace(/\s+/g," ")
+      .trim()
+      .toLowerCase();
+  }
+
+  function similarity(a,b){
+    if(!a || !b) return 0;
+    const dist = levenshtein(a,b);
+    return 1 - dist/Math.max(a.length,b.length);
+  }
+  function levenshtein(a,b){
+    const m=a.length,n=b.length;
+    const dp=Array.from({length:m+1},(_,i)=>[i,...Array(n).fill(0)]);
+    for(let j=0;j<=n;j++) dp[0][j]=j;
+    for(let i=1;i<=m;i++) for(let j=1;j<=n;j++){
+      dp[i][j] = a[i-1]===b[j-1] ? dp[i-1][j-1] : 1+Math.min(dp[i-1][j-1],dp[i-1][j],dp[i][j-1]);
+    }
+    return dp[m][n];
+  }
+
+  function matchAgainstList(normName){
+    let best=null, bestScore=0;
+    for(const item of listCache){
+      const sc = similarity(normName, item.norm);
+      if(sc>bestScore){bestScore=sc; best=item;}
+    }
+    return {best, score:bestScore};
+  }
+
+  el("btnCapture").onclick = async ()=>{
+    el("btnCapture").disabled = true;
+    el("btnCapture").textContent = "جارٍ القراءة…";
+    try{
+      const guideRect = getGuideRectInVideoPx();
+      const regions = getRegions();
+      await ensureWorker();
+
+      let finalName = "";
+      if(cardType === "madaniya"){
+        const c1 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[0]));
+        const c2 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[1]));
+        const r1 = await worker.recognize(c1);
+        const r2 = await worker.recognize(c2);
+        finalName = (r1.data.text.trim() + " " + r2.data.text.trim()).replace(/\s+/g," ").trim();
+      } else {
+        const c1 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[0]));
+        const r1 = await worker.recognize(c1);
+        finalName = r1.data.text.trim().replace(/\s+/g," ");
+      }
+
+      const normName = normalizeArabic(finalName);
+      const {best, score} = matchAgainstList(normName);
+      showResult(finalName, best, score);
+    }catch(e){
+      alert("حصل خطأ في القراءة، حاول تاني مع إضاءة أفضل.");
+    }finally{
+      el("btnCapture").disabled = false;
+      el("btnCapture").textContent = "التقاط وقراءة الاسم";
+    }
+  };
+
+  function showResult(name, best, score){
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    el("scanner").style.display="none";
+    el("result").style.display="block";
+    el("readName").textContent = name || "(تعذّرت القراءة)";
+    const box = el("statusBox"), word = el("statusWord"), mrow = el("matchRow");
+    if(!listCache.length){
+      box.className="statusbox review";
+      word.textContent = "القائمة غير محمّلة";
+      mrow.style.display="none";
+      return;
+    }
+    if(score >= 0.88){
+      box.className="statusbox block";
+      word.textContent = "⚠ موجود بالقائمة — ممنوع الدخول";
+    } else if(score >= 0.7){
+      box.className="statusbox review";
+      word.textContent = "تشابه قريب — يُفضّل مراجعة الهوية يدويًا";
+    } else {
+      box.className="statusbox clear";
+      word.textContent = "✓ غير موجود بالقائمة";
+    }
+    const rrow = el("reasonRow");
+    if(best && score>=0.7){
+      mrow.style.display="flex";
+      el("matchName").textContent = best.raw + "  (" + Math.round(score*100) + "%)";
+      const reasonParts = [best.remarks, best.dept].filter(Boolean);
+      if(reasonParts.length){
+        rrow.style.display="flex";
+        el("matchReason").textContent = reasonParts.join(" — ");
+      } else {
+        rrow.style.display="none";
+      }
+    } else {
+      mrow.style.display="none";
+      rrow.style.display="none";
+    }
+  }
+
+  // ---------- offline shell ----------
+  if("serviceWorker" in navigator){
+    navigator.serviceWorker.register("sw.js").catch(()=>{});
+  }
+
+  loadSettings();
+  drawNameBands();
+  if(!listCache.length && el("dataUrl").value){
+    syncList().then(()=>{
+      el("syncLine").textContent = "تم التحديث: " + new Date().toLocaleString("ar-EG");
+    }).catch(()=>{
+      el("syncLine").textContent = "لسه متجابتش — دوس ⚙ وجرّب «تحديث القائمة الآن» وانت أونلاين.";
+    });
+  }
+})();
+</script>
+</body>
+</html>
