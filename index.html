@@ -201,7 +201,8 @@
   async function syncList(){
     const url = el("dataUrl").value.trim();
     if(!url) throw new Error("no url set");
-    const res = await fetch(url, {mode:"cors", cache:"no-store"});
+    const proxied = "/proxy/list?url=" + encodeURIComponent(url);
+    const res = await fetch(proxied, {cache:"no-store"});
     if(!res.ok) throw new Error("bad status");
     const data = await res.json();
     const arr = Array.isArray(data) ? data : (data.records || data.items || data.list || data.rows || []);
