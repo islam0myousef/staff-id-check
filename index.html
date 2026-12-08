@@ -257,12 +257,12 @@
   function getRegions(){
     if(cardType === "karnet"){
       const s = JSON.parse(localStorage.getItem("idcheck_settings")||"{}");
-      return [{top:s.kTop??18, bottom:s.kBottom??34, left:100-(s.kLeft??85), right:100-(s.kRight??8)}];
+      return [{top:s.kTop??16, bottom:s.kBottom??38, left:100-(s.kLeft??96), right:100-(s.kRight??4)}];
     }
-    // مدنية: منطقتان ثابتتان (الإسم الأول، باقي الاسم) داخل عمود الحقول يمين الكارت
+    // مدنية: منطقة واحدة واسعة بتشيل السطرين مع بعض (الاسم الأول + باقي الاسم)،
+    // متسامحة مع اختلاف شكل البطاقة، والفصل بين السطرين بيحصل بعد القراءة من النص نفسه
     return [
-      {top:16, bottom:27, left:8, right:62},
-      {top:27, bottom:38, left:8, right:62}
+      {top:12, bottom:44, left:3, right:97}
     ];
   }
 
@@ -308,20 +308,33 @@
   }
 
   function getGuideRectInVideoPx(){
+    // video is displayed with object-fit:cover, which scales the source by a
+    // SINGLE factor (the larger of the two ratios) and crops the overflow —
+    // not an independent X/Y stretch. Mapping must account for that, or the
+    // sampled region drifts from what's actually on screen.
     const videoRect = video.getBoundingClientRect();
     const boxEl = el("guideBox").getBoundingClientRect();
-    const scaleX = video.videoWidth / videoRect.width;
-    const scaleY = video.videoHeight / videoRect.height;
+    const vw = video.videoWidth, vh = video.videoHeight;
+    const scale = Math.max(videoRect.width / vw, videoRect.height / vh);
+    const renderedW = vw * scale, renderedH = vh * scale;
+    const offsetX = (renderedW - videoRect.width) / 2;
+    const offsetY = (renderedH - videoRect.height) / 2;
+
+    const cssX = boxEl.left - videoRect.left;
+    const cssY = boxEl.top - videoRect.top;
+
     return {
-      x:(boxEl.left-videoRect.left)*scaleX,
-      y:(boxEl.top-videoRect.top)*scaleY,
-      width:boxEl.width*scaleX,
-      height:boxEl.height*scaleY
+      x: (cssX + offsetX) / scale,
+      y: (cssY + offsetY) / scale,
+      width: boxEl.width / scale,
+      height: boxEl.height / scale
     };
   }
 
-  // flat-field (shadow) correction: divide by a heavily blurred version of itself
-  function correctShadowAndBinarize(canvas){
+  // Gentle illumination correction (flat-field): divide by a blurred version of
+  // itself to cancel out shadow gradients, but keep full greyscale tone — hard
+  // binarization was eating thin Arabic connecting strokes and ruining OCR.
+  function correctShadow(canvas){
     const w=canvas.width, h=canvas.height;
     const ctx = canvas.getContext("2d");
     const img = ctx.getImageData(0,0,w,h);
@@ -330,12 +343,10 @@
       const r=img.data[i*4], g=img.data[i*4+1], b=img.data[i*4+2];
       gray[i] = 0.299*r+0.587*g+0.114*b;
     }
-    // cheap blur: downscale to small canvas then upscale (approximates large-radius box blur = local background)
     const small = document.createElement("canvas");
     small.width = Math.max(4, Math.round(w/12));
     small.height = Math.max(4, Math.round(h/12));
-    const sctx = small.getContext("2d");
-    sctx.drawImage(canvas, 0,0,small.width,small.height);
+    small.getContext("2d").drawImage(canvas, 0,0,small.width,small.height);
     const big = document.createElement("canvas");
     big.width=w; big.height=h;
     const bctx = big.getContext("2d");
@@ -347,14 +358,27 @@
     for(let i=0;i<w*h;i++){
       const bgR=bgData.data[i*4], bgG=bgData.data[i*4+1], bgB=bgData.data[i*4+2];
       const bg = (0.299*bgR+0.587*bgG+0.114*bgB) || 1;
-      let v = (gray[i] / bg) * 170; // normalize illumination
+      let v = (gray[i] / bg) * 180; // normalize illumination, keep greyscale tone
       v = Math.max(0, Math.min(255, v));
-      // mild binarization boost for OCR speed/accuracy, keep some greys to avoid losing thin strokes
-      v = v < 150 ? v*0.55 : 255;
+      // mild contrast curve, no hard cutoff — preserves thin strokes/diacritics
+      v = v < 120 ? v*0.75 : Math.min(255, 150 + (v-120)*1.3);
       out.data[i*4]=v; out.data[i*4+1]=v; out.data[i*4+2]=v; out.data[i*4+3]=255;
     }
     ctx.putImageData(out,0,0);
     return canvas;
+  }
+
+  // Upscale small crops before OCR — Tesseract reads small printed text far
+  // more reliably around ~35-45px letter height; our line crops are tiny.
+  function upscale(canvas, factor){
+    const c = document.createElement("canvas");
+    c.width = Math.round(canvas.width*factor);
+    c.height = Math.round(canvas.height*factor);
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(canvas, 0,0,c.width,c.height);
+    return c;
   }
 
   async function ensureWorker(){
@@ -408,17 +432,18 @@
       const regions = getRegions();
       await ensureWorker();
 
+      let crop = cropRegionToCanvas(video, guideRect, regions[0]);
+      crop = correctShadow(crop);
+      crop = upscale(crop, 2.2);
+      const r1 = await worker.recognize(crop);
+      const lines = r1.data.text.split("\n").map(l=>l.trim()).filter(l=>l.length>0);
+
       let finalName = "";
       if(cardType === "madaniya"){
-        const c1 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[0]));
-        const c2 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[1]));
-        const r1 = await worker.recognize(c1);
-        const r2 = await worker.recognize(c2);
-        finalName = (r1.data.text.trim() + " " + r2.data.text.trim()).replace(/\s+/g," ").trim();
+        // أول سطر غير فاضي = الاسم الأول، والباقي = باقي الاسم
+        finalName = lines.join(" ").replace(/\s+/g," ").trim();
       } else {
-        const c1 = correctShadowAndBinarize(cropRegionToCanvas(video, guideRect, regions[0]));
-        const r1 = await worker.recognize(c1);
-        finalName = r1.data.text.trim().replace(/\s+/g," ");
+        finalName = lines.join(" ").replace(/\s+/g," ").trim();
       }
 
       const normName = normalizeArabic(finalName);
