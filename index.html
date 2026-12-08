@@ -97,8 +97,15 @@
           <div class="namebands" id="nameBands"></div>
         </div>
       </div>
+      <img id="freezeFrame" style="display:none;position:absolute;inset:0;width:100%;height:100%;object-fit:cover;">
     </div>
-    <button class="primary" id="btnCapture">التقاط وقراءة الاسم</button>
+    <div class="hint" id="autoStatus" style="text-align:center">بنستنى البطاقة تثبت…</div>
+    <div class="row2" style="margin-top:4px">
+      <label class="hint" style="display:flex;align-items:center;gap:8px;margin:0">
+        <input type="checkbox" id="autoToggle" checked style="width:18px;height:18px"> التقاط تلقائي
+      </label>
+    </div>
+    <button class="primary" id="btnCapture">التقاط يدوي الآن</button>
     <button class="ghost" id="btnCancel">رجوع</button>
   </section>
 
@@ -274,17 +281,21 @@
       el("setup").style.display = "none";
       el("scanner").style.display = "block";
       el("result").style.display = "none";
+      el("freezeFrame").style.display = "none";
       drawNameBands();
+      startAutoWatch();
     }catch(e){
       alert("مش قادر أفتح الكاميرا. تأكد من السماح بإذن الكاميرا للموقع.");
     }
   };
   el("btnCancel").onclick = stopAndReset;
   function stopAndReset(){
+    stopAutoWatch();
     if(stream) stream.getTracks().forEach(t=>t.stop());
     el("scanner").style.display="none";
     el("setup").style.display="block";
     el("result").style.display="none";
+    el("freezeFrame").style.display="none";
   }
   el("btnAgain").onclick = ()=>{
     el("result").style.display="none";
@@ -424,40 +435,126 @@
     return {best, score:bestScore};
   }
 
-  el("btnCapture").onclick = async ()=>{
+  let busy = false;
+  el("btnCapture").onclick = ()=> doCapture();
+
+  async function doCapture(){
+    if(busy) return;
+    busy = true;
+    stopAutoWatch();
     el("btnCapture").disabled = true;
     el("btnCapture").textContent = "جارٍ القراءة…";
+    el("autoStatus").textContent = "";
     try{
       const guideRect = getGuideRectInVideoPx();
       const regions = getRegions();
-      await ensureWorker();
 
+      // full-size (unprocessed) snapshot of the guide box, shown briefly so
+      // the guard sees exactly what was captured before OCR runs
+      showFreezeFrame(guideRect);
+
+      await ensureWorker();
       let crop = cropRegionToCanvas(video, guideRect, regions[0]);
       crop = correctShadow(crop);
       crop = upscale(crop, 2.2);
       const r1 = await worker.recognize(crop);
       const lines = r1.data.text.split("\n").map(l=>l.trim()).filter(l=>l.length>0);
-
-      let finalName = "";
-      if(cardType === "madaniya"){
-        // أول سطر غير فاضي = الاسم الأول، والباقي = باقي الاسم
-        finalName = lines.join(" ").replace(/\s+/g," ").trim();
-      } else {
-        finalName = lines.join(" ").replace(/\s+/g," ").trim();
-      }
+      const finalName = lines.join(" ").replace(/\s+/g," ").trim();
 
       const normName = normalizeArabic(finalName);
       const {best, score} = matchAgainstList(normName);
       showResult(finalName, best, score);
     }catch(e){
       alert("حصل خطأ في القراءة، حاول تاني مع إضاءة أفضل.");
-    }finally{
+      busy = false;
       el("btnCapture").disabled = false;
-      el("btnCapture").textContent = "التقاط وقراءة الاسم";
+      el("btnCapture").textContent = "التقاط يدوي الآن";
+      startAutoWatch();
     }
+  }
+
+  function showFreezeFrame(guideRect){
+    const c = document.createElement("canvas");
+    c.width = guideRect.width; c.height = guideRect.height;
+    c.getContext("2d").drawImage(video, guideRect.x, guideRect.y, guideRect.width, guideRect.height, 0,0,c.width,c.height);
+    const img = el("freezeFrame");
+    img.src = c.toDataURL("image/jpeg", 0.85);
+    img.style.display = "block";
+  }
+
+  // ---------- auto-capture: wait for a steady, in-focus frame, then shoot ----------
+  // Manual taps were causing hand-shake blur, which was the main source of bad
+  // reads. This watches the guide area at low resolution a few times a second;
+  // once motion is near-zero and the image is reasonably sharp for a few
+  // checks in a row, it fires the same capture pipeline automatically.
+  let watchTimer = null;
+  let prevSmallData = null, stableCount = 0;
+  const STABLE_NEEDED = 3, CHECK_MS = 180;
+
+  function startAutoWatch(){
+    stopAutoWatch();
+    prevSmallData = null; stableCount = 0;
+    watchTimer = setInterval(()=>{
+      if(busy || !el("autoToggle").checked || video.videoWidth===0) return;
+      try{
+        const guideRect = getGuideRectInVideoPx();
+        const sw = 96, sh = Math.round(96 * guideRect.height/guideRect.width);
+        const sc = document.createElement("canvas");
+        sc.width = sw; sc.height = sh;
+        const sctx = sc.getContext("2d");
+        sctx.drawImage(video, guideRect.x, guideRect.y, guideRect.width, guideRect.height, 0,0,sw,sh);
+        const data = sctx.getImageData(0,0,sw,sh).data;
+
+        // sharpness: variance of a simple horizontal gradient (blurry frames -> low variance)
+        let sum=0, sumSq=0, n=0;
+        for(let y=0;y<sh;y++){
+          for(let x=1;x<sw;x++){
+            const i=(y*sw+x)*4, ip=(y*sw+x-1)*4;
+            const g = (data[i]+data[i+1]+data[i+2]) - (data[ip]+data[ip+1]+data[ip+2]);
+            sum+=g; sumSq+=g*g; n++;
+          }
+        }
+        const mean=sum/n, variance=sumSq/n-mean*mean;
+        const sharpOk = variance > 60; // tune if needed
+
+        let motion = 0;
+        if(prevSmallData){
+          let diff=0;
+          for(let i=0;i<data.length;i+=4){
+            diff += Math.abs(data[i]-prevSmallData[i]);
+          }
+          motion = diff/(sw*sh);
+        }
+        prevSmallData = data;
+        const stillOk = motion < 6;
+
+        if(sharpOk && stillOk){
+          stableCount++;
+          el("autoStatus").textContent = "تمام، ثابتة… (" + stableCount + "/" + STABLE_NEEDED + ")";
+        } else {
+          stableCount = 0;
+          el("autoStatus").textContent = !stillOk ? "في حركة — حاذِ وثبّت البطاقة" : "ركّز الصورة أكتر";
+        }
+
+        if(stableCount >= STABLE_NEEDED){
+          stableCount = 0;
+          doCapture();
+        }
+      }catch(e){ /* ignore transient frame errors */ }
+    }, CHECK_MS);
+  }
+  function stopAutoWatch(){
+    if(watchTimer){ clearInterval(watchTimer); watchTimer=null; }
+  }
+
+  el("autoToggle").onchange = ()=>{
+    stableCount = 0;
+    el("autoStatus").textContent = el("autoToggle").checked ? "بنستنى البطاقة تثبت…" : "";
   };
 
   function showResult(name, best, score){
+    busy = false;
+    stopAutoWatch();
     if(stream) stream.getTracks().forEach(t=>t.stop());
     el("scanner").style.display="none";
     el("result").style.display="block";
