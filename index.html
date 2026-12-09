@@ -45,7 +45,13 @@
   .guide-box{width:84%;aspect-ratio:1.586/1;border:3px solid rgba(255,122,77,.9);border-radius:14px;position:relative;box-shadow:0 0 0 2000px rgba(0,0,0,.45);}
   .guide-box::before{content:"حاذِ البطاقة داخل الإطار";position:absolute;top:-30px;right:0;left:0;text-align:center;font-size:13px;color:#fff;}
   .namebands{position:absolute;inset:0;}
-  .nameband{position:absolute;border:2px dashed rgba(47,191,113,.85);border-radius:6px;}
+  .nameband{position:absolute;border-radius:6px;}
+  .nameband.band-card{border:2.5px dashed rgba(45,212,191,.9);}
+  .nameband.band-name{border:2.5px dashed rgba(242,183,5,.9);background:rgba(242,183,5,.08);}
+  .nameband.band-id{border:2px dashed rgba(167,139,250,.85);}
+  .bandlegend{position:absolute;bottom:6px;right:8px;left:8px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;pointer-events:none;}
+  .bandlegend span{display:flex;align-items:center;gap:5px;font-size:11px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8);}
+  .bandlegend i{width:10px;height:10px;border-radius:2px;display:inline-block;}
   canvas{display:none;}
 
   #result{display:none;}
@@ -248,18 +254,36 @@
     };
   });
 
-  // ---------- guide bands preview ----------
+  // ---------- guide bands preview (matches the reference diagram's colors) ----------
+  function addBand(host, r, cls){
+    const d = document.createElement("div");
+    d.className = "nameband " + cls;
+    d.style.top = r.top+"%"; d.style.left = r.left+"%";
+    d.style.width = (r.right-r.left)+"%"; d.style.height = (r.bottom-r.top)+"%";
+    host.appendChild(d);
+  }
   function drawNameBands(){
     const host = el("nameBands");
     host.innerHTML = "";
+
+    // teal: the card body itself (same box as the guide outline, drawn a
+    // touch inset so its dashed border is visible alongside the orange guide)
+    addBand(host, {top:2, bottom:98, left:2, right:98}, "band-card");
+
+    // amber: the name crop region(s) actually used for OCR right now
     const regions = getRegions();
-    regions.forEach(r=>{
-      const d = document.createElement("div");
-      d.className = "nameband";
-      d.style.top = r.top+"%"; d.style.left = r.left+"%";
-      d.style.width = (r.right-r.left)+"%"; d.style.height = (r.bottom-r.top)+"%";
-      host.appendChild(d);
-    });
+    regions.forEach(r=> addBand(host, r, "band-name"));
+
+    // purple: reserved area for a future national-ID-number check (not used yet)
+    addBand(host, {top:70, bottom:82, left:3, right:97}, "band-id");
+
+    const legend = document.createElement("div");
+    legend.className = "bandlegend";
+    legend.innerHTML =
+      '<span><i style="background:#2dd4bf"></i>البطاقة</span>' +
+      '<span><i style="background:#f2b705"></i>منطقة الاسم</span>' +
+      '<span><i style="background:#a78bfa"></i>الرقم القومي (قريبًا)</span>';
+    host.appendChild(legend);
   }
   function getRegions(){
     if(cardType === "karnet"){
