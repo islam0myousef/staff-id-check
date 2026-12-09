@@ -276,7 +276,7 @@
   // ---------- camera ----------
   el("btnStart").onclick = async ()=>{
     try{
-      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1280}, height:{ideal:1280}}});
+      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1920}}});
       video.srcObject = stream;
       el("setup").style.display = "none";
       el("scanner").style.display = "block";
@@ -431,7 +431,15 @@
   async function ensureWorker(){
     if(worker) return worker;
     worker = await Tesseract.createWorker("ara");
-    await worker.setParameters({ tessedit_pageseg_mode: "6" }); // uniform block, allows multi-line
+    // PSM 4 = single column of text of variable sizes — handles a tiny label
+    // line sitting right above a much larger name line far better than PSM 6,
+    // which was mixing their reading order up.
+    let arabicWhitelist = " ";
+    for(let c=0x0621;c<=0x064A;c++) arabicWhitelist += String.fromCharCode(c);
+    await worker.setParameters({
+      tessedit_pageseg_mode: "4",
+      tessedit_char_whitelist: arabicWhitelist
+    });
     return worker;
   }
 
@@ -492,7 +500,7 @@
       await ensureWorker();
       let crop = await captureSharpestFrame(guideRect, regions[0]);
       crop = correctShadow(crop);
-      crop = upscale(crop, 2.2);
+      crop = upscale(crop, 3.0);
       const r1 = await worker.recognize(crop);
       const lines = r1.data.text.split("\n").map(l=>l.trim()).filter(l=>l.length>0);
       const finalName = lines.join(" ").replace(/\s+/g," ").trim();
