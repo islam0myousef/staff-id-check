@@ -50,9 +50,12 @@
   .nameband.band-name{border:2.5px dashed rgba(242,183,5,.9);background:rgba(242,183,5,.08);}
   .nameband.band-id{border:2px dashed rgba(167,139,250,.85);}
   .nameband.band-address{border:2px dashed rgba(56,189,248,.85);}
-  .bandlegend{position:absolute;bottom:6px;right:8px;left:8px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;pointer-events:none;}
-  .bandlegend span{display:flex;align-items:center;gap:5px;font-size:11px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.8);}
-  .bandlegend i{width:10px;height:10px;border-radius:2px;display:inline-block;}
+  .bandlegend{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-top:10px;}
+  .bandlegend span{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted);}
+  .bandlegend i{width:11px;height:11px;border-radius:2px;display:inline-block;}
+  .focusring{position:absolute;width:64px;height:64px;margin:-32px 0 0 -32px;border:2px solid #FFD54A;border-radius:50%;pointer-events:none;opacity:0;transition:opacity .15s;}
+  .focusring.show{opacity:1;animation:focuspulse .5s ease-out;}
+  @keyframes focuspulse{0%{transform:scale(1.3);opacity:.3}50%{transform:scale(1);opacity:1}100%{transform:scale(.9);opacity:1}}
   canvas{display:none;}
 
   #result{display:none;}
@@ -106,6 +109,8 @@
         </div>
       </div>
     </div>
+    <div class="bandlegend" id="bandLegend"></div>
+    <button class="ghost" id="btnFocus">🎯 تحسين التركيز</button>
     <button class="primary" id="btnCapture">التقاط وقراءة الاسم</button>
     <button class="ghost" id="btnCancel">رجوع</button>
   </section>
@@ -269,20 +274,19 @@
     const regions = getRegions();
     regions.forEach(r=> addBand(host, r, "band-name"));
 
-    // blue: address field (العنوان) — reserved, not used for OCR yet
-    addBand(host, {top:44, bottom:61, left:3, right:97}, "band-address");
+    // blue: address field (العنوان) — reserved, not used for OCR yet.
+    // Widened for tolerance since the card's exact size inside the guide
+    // box varies a bit depending on how the person holds it.
+    addBand(host, {top:59, bottom:79, left:5, right:98}, "band-address");
 
     // purple: reserved area for a future national-ID-number check (not used yet)
-    addBand(host, {top:70, bottom:82, left:3, right:97}, "band-id");
+    addBand(host, {top:82, bottom:93, left:5, right:98}, "band-id");
 
-    const legend = document.createElement("div");
-    legend.className = "bandlegend";
-    legend.innerHTML =
+    el("bandLegend").innerHTML =
       '<span><i style="background:#2dd4bf"></i>البطاقة</span>' +
       '<span><i style="background:#f2b705"></i>الاسم</span>' +
       '<span><i style="background:#38bdf8"></i>العنوان (قريبًا)</span>' +
       '<span><i style="background:#a78bfa"></i>الرقم القومي (قريبًا)</span>';
-    host.appendChild(legend);
   }
   function getRegions(){
     if(cardType === "karnet"){
@@ -292,9 +296,70 @@
     // مدنية: منطقة واحدة واسعة بتشيل السطرين مع بعض (الاسم الأول + باقي الاسم)،
     // متسامحة مع اختلاف شكل البطاقة، والفصل بين السطرين بيحصل بعد القراءة من النص نفسه
     return [
-      {top:18, bottom:42, left:3, right:97}
+      {top:32, bottom:58, left:33, right:98}
     ];
   }
+
+  // ---------- tap-to-focus ----------
+  function showFocusRing(xPx, yPx){
+    let ring = el("focusRing");
+    if(!ring){
+      ring = document.createElement("div");
+      ring.id = "focusRing";
+      ring.className = "focusring";
+      el("video").parentElement.appendChild(ring);
+    }
+    ring.style.left = xPx+"px"; ring.style.top = yPx+"px";
+    ring.classList.remove("show");
+    void ring.offsetWidth; // restart animation
+    ring.classList.add("show");
+  }
+
+  async function tryNativeFocus(nx, ny){
+    // nx, ny: normalized point of interest 0..1, where supported
+    if(!stream) return false;
+    const track = stream.getVideoTracks()[0];
+    if(!track || !track.getCapabilities) return false;
+    try{
+      const caps = track.getCapabilities();
+      if(!caps.focusMode) return false;
+      const advanced = {};
+      if(caps.focusMode.includes("single-shot")) advanced.focusMode = "single-shot";
+      else if(caps.focusMode.includes("continuous")) advanced.focusMode = "continuous";
+      else return false;
+      if(caps.pointsOfInterest) advanced.pointsOfInterest = [{x:nx, y:ny}];
+      await track.applyConstraints({advanced:[advanced]});
+      return true;
+    }catch(e){ return false; }
+  }
+
+  async function quickRestartCamera(){
+    // fallback for phones that don't expose focus controls to the browser:
+    // briefly stopping/reacquiring the camera often forces a fresh autofocus pass
+    try{
+      const old = stream;
+      stream = await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1920}}});
+      video.srcObject = stream;
+      if(old) old.getTracks().forEach(t=>t.stop());
+    }catch(e){ /* ignore — camera stays as-is */ }
+  }
+
+  async function refocusAt(nx, ny, xPx, yPx){
+    showFocusRing(xPx, yPx);
+    const ok = await tryNativeFocus(nx, ny);
+    if(!ok) await quickRestartCamera();
+  }
+
+  el("video").parentElement.addEventListener("click", (e)=>{
+    if(el("scanner").style.display === "none") return;
+    const rect = video.getBoundingClientRect();
+    const xPx = e.clientX - rect.left, yPx = e.clientY - rect.top;
+    refocusAt(xPx/rect.width, yPx/rect.height, xPx, yPx);
+  });
+  el("btnFocus").onclick = ()=>{
+    const rect = video.getBoundingClientRect();
+    refocusAt(0.5, 0.5, rect.width/2, rect.height/2);
+  };
 
   // ---------- camera ----------
   el("btnStart").onclick = async ()=>{
